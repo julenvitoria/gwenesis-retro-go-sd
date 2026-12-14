@@ -32,7 +32,7 @@ CORE_GWENESIS := src/gwenesis
 CPU68K ?= 1
 ifeq ($(CPU68K),1)
 M68K_DIR := src/cpu68k/m68k
-GEN_DIR  := build/gen
+GEN_DIR  := build/gen$(GEN_SUFFIX)
 CPU68K_CC := $(if $(GCC_PATH),$(GCC_PATH)/)arm-none-eabi-gcc
 # Generated at parse time (fast); files are replaced only when they change.
 CPU68K_GEN := $(shell mkdir -p $(GEN_DIR)/new && \
@@ -132,7 +132,7 @@ CORE_C_DEFS := \
 -DCHEAT_CODES=1 \
 -DMAX_CHEAT_CODES=13
 ifeq ($(CPU68K),1)
-CORE_C_DEFS += -DCPU68K
+CORE_C_DEFS += -DCPU68K $(CPU68K_EXTRA)
 endif
 
 # ym2612.c builds sine/log FM tables with libm sin()/log() at startup.
