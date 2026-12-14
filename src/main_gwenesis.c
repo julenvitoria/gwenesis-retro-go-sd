@@ -245,6 +245,19 @@ static void gwenesis_audio_pll_center() {
 const uint32_t factora  = 0x1000; // todo as UI parameter
 const uint32_t factorb  = 0x10000 - factora;
 
+/* Output gain. The mono YM2612 + PSG mix peaked at about 28000 in loud
+ * tracks (Contra Hard Corps, Thunder Force IV, Streets of Rage 2), so the
+ * old (mix * volume) / 512 topped out near -7 dBFS at full volume with an
+ * RMS of -26..-30 dBFS: too quiet on the console speaker. x3 (/ 512 * 3)
+ * clips under 0.005 % of samples in those tracks; saturate them. */
+#define GWENESIS_GAIN_NUM 3
+static inline int16_t gwenesis_sat16(int32_t v)
+{
+  if (v > 32767) return 32767;
+  if (v < -32768) return -32768;
+  return (int16_t)v;
+}
+
 static void gwenesis_sound_submit() {
   if (common_emu_sound_loop_is_muted()) {
     return;
@@ -261,14 +274,14 @@ static void gwenesis_sound_submit() {
       // low pass filter
       int32_t gwenesis_audio_tmp = gwenesis_audio_out * factorb + (gwenesis_ym2612_buffer[i] + gwenesis_sn76489_buffer[i]) * factora;
       gwenesis_audio_out = gwenesis_audio_tmp >> 16;
-      sound_buffer[i] = ((gwenesis_audio_out) * factor ) / 128;
+      sound_buffer[i] = gwenesis_sat16(((int32_t)gwenesis_audio_out * factor) / 128);
     }
   } else {
     // filter off
     for (int i = 0; i < sound_buffer_length; i++) {
       // single mone left or right
       // sound_buffer[i] = ((gwenesis_ym2612_buffer[i]) * factor) / 256;
-      sound_buffer[i] = ((gwenesis_ym2612_buffer[i] + gwenesis_sn76489_buffer[i]) * factor) / 512;
+      sound_buffer[i] = gwenesis_sat16(((int32_t)(gwenesis_ym2612_buffer[i] + gwenesis_sn76489_buffer[i]) * factor * GWENESIS_GAIN_NUM) / 512);
     }
   }
 }
