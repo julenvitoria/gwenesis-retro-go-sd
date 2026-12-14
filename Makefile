@@ -25,8 +25,38 @@ ROM_DIRNAME := md
 
 CORE_GWENESIS := src/gwenesis
 
+#######################################
+# 68000: Musashi, or the Thumb-2 core (src/cpu68k) with Musashi for the
+# opcodes it does not run natively. make CPU68K=0 for Musashi alone.
+#######################################
+CPU68K ?= 1
+ifeq ($(CPU68K),1)
+M68K_DIR := src/cpu68k/m68k
+GEN_DIR  := build/gen
+CPU68K_CC := $(if $(GCC_PATH),$(GCC_PATH)/)arm-none-eabi-gcc
+# Generated at parse time (fast); files are replaced only when they change.
+CPU68K_GEN := $(shell mkdir -p $(GEN_DIR)/new && \
+  python3 src/cpu68k/gen68k.py $(GEN_DIR)/new $(M68K_DIR) >/dev/null && \
+  src/cpu68k/gen_offsets.sh $(CPU68K_CC) -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 \
+    -O2 -DLSB_FIRST -DTARGET_GNW -DCPU68K -I$(M68K_DIR) > $(GEN_DIR)/new/cpu68k_offsets.h && \
+  for f in $(GEN_DIR)/new/*; do cmp -s $$f $(GEN_DIR)/$$(basename $$f) || cp $$f $(GEN_DIR)/; done && echo ok)
+ifneq ($(CPU68K_GEN),ok)
+$(error cpu68k: generating the core failed)
+endif
+CPU68K_SOURCES := src/cpu68k/cpu68k.c $(GEN_DIR)/cpu68k_table.c
+CORE_ASM_SOURCES := $(GEN_DIR)/cpu68k_gen.S
+CORE_ASFLAGS := -I$(GEN_DIR)
+CORE_LDSCRIPT := cpu68k.ld
+CPU68K_INCLUDES := -Isrc/cpu68k -I$(GEN_DIR)
+else
+M68K_DIR := $(CORE_GWENESIS)/src/cpus/M68K
+CPU68K_SOURCES :=
+CPU68K_INCLUDES :=
+endif
+
 CORE_C_SOURCES := \
-$(CORE_GWENESIS)/src/cpus/M68K/m68kcpu.c \
+$(M68K_DIR)/m68kcpu.c \
+$(CPU68K_SOURCES) \
 $(CORE_GWENESIS)/src/cpus/Z80/Z80.c \
 $(CORE_GWENESIS)/src/sound/z80inst.c \
 $(CORE_GWENESIS)/src/sound/ym2612.c \
@@ -42,7 +72,8 @@ src/main_gwenesis.c \
 src/md_i18n.c
 
 CORE_C_INCLUDES := \
--I$(CORE_GWENESIS)/src/cpus/M68K \
+-I$(M68K_DIR) \
+$(CPU68K_INCLUDES) \
 -I$(CORE_GWENESIS)/src/cpus/Z80 \
 -I$(CORE_GWENESIS)/src/sound \
 -I$(CORE_GWENESIS)/src/bus \
@@ -100,6 +131,9 @@ CORE_C_DEFS := \
 -DCOVERFLOW=1 \
 -DCHEAT_CODES=1 \
 -DMAX_CHEAT_CODES=13
+ifeq ($(CPU68K),1)
+CORE_C_DEFS += -DCPU68K
+endif
 
 # ym2612.c builds sine/log FM tables with libm sin()/log() at startup.
 CORE_LDLIBS := -lm
