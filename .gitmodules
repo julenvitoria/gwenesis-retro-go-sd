@@ -1,4 +1,4 @@
 [submodule "src/gwenesis"]
 	path = src/gwenesis
-	url = https://github.com/sylverb/gwenesis
-	branch = sd
+	url = https://github.com/julenvitoria/gwenesis
+	branch = cpu68k
