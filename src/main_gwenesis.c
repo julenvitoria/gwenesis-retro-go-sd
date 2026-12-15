@@ -134,7 +134,8 @@ static odroid_gamepad_state_t joystick;
 #define NB_OF_COMBO 6
 
 static char ODROID_INPUT_DEF_C;
-static int ABCkeys_value = 5;
+static int ABCkeys_value = 1;   /* A-B-START, what the pad does from the start */
+static int ABCkeys_saved = 1;
 static int PAD_A_def = ODROID_INPUT_A;
 static int PAD_B_def = ODROID_INPUT_B;
 static int PAD_C_def;
@@ -378,6 +379,76 @@ unsigned int drawFrame = 1;
 //     return event == ODROID_DIALOG_ENTER;
 // }
 
+/* The choice is for every game and kept on the card: the firmware's
+ * odroid_settings_app_int32_get() only ever returns the default. */
+#define KEYS_FILE "/data/md/keys.bin"
+
+static void gwenesis_keys_apply(void)
+{
+  switch (ABCkeys_value) {
+  case 0:
+    PAD_A_def = ODROID_INPUT_B;
+    PAD_B_def = ODROID_INPUT_A;
+    PAD_C_def = ODROID_INPUT_DEF_C;
+    break;
+  case 1:
+    PAD_A_def = ODROID_INPUT_A;
+    PAD_B_def = ODROID_INPUT_B;
+    PAD_C_def = ODROID_INPUT_DEF_C;
+    break;
+  case 2:
+    PAD_A_def = ODROID_INPUT_B;
+    PAD_B_def = ODROID_INPUT_DEF_C;
+    PAD_C_def = ODROID_INPUT_A;
+    break;
+  case 3:
+    PAD_A_def = ODROID_INPUT_A;
+    PAD_B_def = ODROID_INPUT_DEF_C;
+    PAD_C_def = ODROID_INPUT_B;
+    break;
+  case 4:
+    PAD_A_def = ODROID_INPUT_DEF_C;
+    PAD_B_def = ODROID_INPUT_A;
+    PAD_C_def = ODROID_INPUT_B;
+    break;
+  case 5:
+    PAD_A_def = ODROID_INPUT_DEF_C;
+    PAD_B_def = ODROID_INPUT_B;
+    PAD_C_def = ODROID_INPUT_A;
+    break;
+  default:
+    PAD_A_def = ODROID_INPUT_A;
+    PAD_B_def = ODROID_INPUT_B;
+    PAD_C_def = ODROID_INPUT_DEF_C;
+    break;
+  }
+}
+
+static void gwenesis_keys_load(void)
+{
+  unsigned char k;
+  FILE *f = fopen(KEYS_FILE, "rb");
+  if (f) {
+    if (fread(&k, 1, 1, f) == 1 && k < NB_OF_COMBO)
+      ABCkeys_value = ABCkeys_saved = k;
+    fclose(f);
+  }
+  gwenesis_keys_apply();
+}
+
+/* after the menu, not at every press in it */
+static void gwenesis_keys_save(void)
+{
+  if (ABCkeys_value == ABCkeys_saved) return;
+  ABCkeys_saved = ABCkeys_value;               /* tried once */
+  unsigned char k = ABCkeys_value;
+  odroid_sdcard_mkdir("/data/md");
+  FILE *f = fopen(KEYS_FILE, "wb");
+  if (!f) return;
+  fwrite(&k, 1, 1, f);
+  fclose(f);
+}
+
 static bool gwenesis_submenu_setABC(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
 
@@ -389,43 +460,7 @@ static bool gwenesis_submenu_setABC(odroid_dialog_choice_t *option, odroid_dialo
 
     strcpy(option->value, ABCkeys_combo_str[ABCkeys_value]);
 
-    switch (ABCkeys_value) {
-    case 0:
-      PAD_A_def = ODROID_INPUT_B;
-      PAD_B_def = ODROID_INPUT_A;
-      PAD_C_def = ODROID_INPUT_DEF_C;
-      break;
-    case 1:
-      PAD_A_def = ODROID_INPUT_A;
-      PAD_B_def = ODROID_INPUT_B;
-      PAD_C_def = ODROID_INPUT_DEF_C;
-      break;
-    case 2:
-      PAD_A_def = ODROID_INPUT_B;
-      PAD_B_def = ODROID_INPUT_DEF_C;
-      PAD_C_def = ODROID_INPUT_A;
-      break;
-    case 3:
-      PAD_A_def = ODROID_INPUT_A;
-      PAD_B_def = ODROID_INPUT_DEF_C;
-      PAD_C_def = ODROID_INPUT_B;
-      break;
-    case 4:
-      PAD_A_def = ODROID_INPUT_DEF_C;
-      PAD_B_def = ODROID_INPUT_A;
-      PAD_C_def = ODROID_INPUT_B;
-      break;
-    case 5:
-      PAD_A_def = ODROID_INPUT_DEF_C;
-      PAD_B_def = ODROID_INPUT_B;
-      PAD_C_def = ODROID_INPUT_A;
-      break;
-    default:
-      PAD_A_def = ODROID_INPUT_A;
-      PAD_B_def = ODROID_INPUT_B;
-      PAD_C_def = ODROID_INPUT_DEF_C;
-      break;
-    }
+    gwenesis_keys_apply();
 
     return event == ODROID_DIALOG_ENTER;
 }
@@ -540,10 +575,9 @@ void gwenesis_save_local_data(FILE *file) {
 }
 
 void gwenesis_load_local_data(FILE *file, int ss_version) {
-  fread((unsigned char *)&ABCkeys_value, 4, 1, file);
-  fread((unsigned char *)&PAD_A_def, 4, 1, file);
-  fread((unsigned char *)&PAD_B_def, 4, 1, file);
-  fread((unsigned char *)&PAD_C_def, 4, 1, file);
+  /* the buttons a state was saved with: the choice on the card wins */
+  int keys_of_state[4];
+  fread((unsigned char *)keys_of_state, 4, 4, file);
   if (ss_version == 0) {
     uint8_t legacy_audio_filter[16];
     fread(legacy_audio_filter, 1, sizeof(legacy_audio_filter), file);
@@ -721,14 +755,12 @@ int app_main_gwenesis(uint8_t load_state, uint8_t start_paused, int8_t save_slot
       ODROID_INPUT_DEF_C = ODROID_INPUT_X;
       static const char zelda_combos[NB_OF_COMBO][10] = {"B-A-START", "A-B-START","B-START-A","A-START-B","START-A-B","START-B-A"};
       memcpy(ABCkeys_combo_str, zelda_combos, sizeof(ABCkeys_combo_str));
-      strcpy(ABCkeys_str, "START-B-A");
     } else {
       ODROID_INPUT_DEF_C = ODROID_INPUT_VOLUME;
       static const char mario_combos[NB_OF_COMBO][10] = {"B-A-PAUSE", "A-B-PAUSE","B-PAUSE-A","A-PAUSE-B","PAUSE-A-B","PAUSE-B-A"};
       memcpy(ABCkeys_combo_str, mario_combos, sizeof(ABCkeys_combo_str));
-      strcpy(ABCkeys_str, "PAUSE-B-A");
     }
-    PAD_C_def = ODROID_INPUT_DEF_C;
+    gwenesis_keys_load();
 
     /*** load ROM  */
     if (!gwenesis_load_rom()) {
@@ -830,6 +862,7 @@ int app_main_gwenesis(uint8_t load_state, uint8_t start_paused, int8_t save_slot
       hori_screen_offset = 0; //REG12_MODE_H40 ? 0 : (320 - 256) / 2;
 
     common_emu_input_loop(&joystick, options, &gwenesis_repaint);
+    gwenesis_keys_save();
     common_emu_input_loop_handle_turbo(&joystick);
 
     // bool drawFrame =
