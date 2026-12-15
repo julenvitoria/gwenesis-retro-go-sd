@@ -477,7 +477,10 @@ def gen_bcc(g):
             h.e(taken + ':', 'sxtb r3, r0', 'add r5, r5, r3')
             h.cycles(10)
             h.dispatch(check=True)
-        g.assign(h, [0x6000 | (c << 8) | d for d in range(1, 255)], 'bcc')
+        idle = cond in ('ne', 'eq')
+        g.assign(h, [0x6000 | (c << 8) | d for d in range(1, 255) if not (idle and d == 0xFA)], 'bcc')
+        if idle:
+            gen_bcc_idle(g, c, cond)
         # .w
         h = g.new('b%s_w' % cond)
         taken = h.lab()
@@ -494,6 +497,33 @@ def gen_bcc(g):
             h.cycles(10)
             h.dispatch(check=True)
         g.assign(h, [0x6000 | (c << 8)], 'bcc')
+
+
+def gen_bcc_idle(g, c, cond):
+    """B<ne|eq>.S *-4 after TST.B/.W (xxx).W: the main CPU waiting for an
+    interrupt handler to change a byte of its RAM (Sonic's wait for VBlank,
+    and most games'). Taken, it ends the run: the CPU would only loop until
+    the next interrupt, which comes at a run boundary anyway. Not for the
+    SUB-CPU (its $FFFF8xxx are the gate array registers, which the main CPU
+    writes)."""
+    h = g.new('b%s_s_idle' % cond)
+    taken = h.lab()
+    no = h.lab()
+    branch_if(h, cond, taken)
+    h.cycles(8)
+    h.dispatch()
+    h.e(taken + ':', 'sub r5, r5, #6')      # back to the TST
+    h.cycles(10)
+    h.e('#ifdef CPU68K_IDLE_SKIP',
+        'mrs r12, apsr',
+        'ldrh r1, [r5]', 'bic r1, r1, #0x40', 'movw r2, #0x4A38', 'cmp r1, r2', 'bne ' + no,
+        'ldrsh r1, [r5, #2]', 'cmp r1, #0', 'bge ' + no,          # (xxx).W in $FFFF8000-$FFFFFFFF
+        'ldr r1, =m68k + OFF_DAR_ABS', 'cmp r4, r1', 'bne ' + no,
+        'mov r6, #-1',                        # the rest of the run
+        no + ':', 'msr APSR_nzcvq, r12',
+        '#endif')
+    h.dispatch(check=True)
+    g.assign(h, [0x6000 | (c << 8) | 0xFA], 'bcc')
 
 
 def gen_lea(g):
@@ -626,6 +656,9 @@ def gen_addq(g):
                         h.alu(op, size, 'r3', 'r2', 'r2')
                         h.unshift(op, size, 'r2')
                         h.dst_store(dst, size)
+                        if dst == 'dn' and op == 'add':
+                            # Mega-CD (Genesis Plus GX): a counting loop is not a poll loop
+                            h.e('#ifdef GWENESIS_MCD', 'mov r1, #0', 'str r1, [r4, #OFF_POLLDET]', '#endif')
                         if dst == 'dn':
                             h.cycles(8 if size == 'l' else 4)
                         else:
@@ -1373,6 +1406,12 @@ h_fallback:
     .macro SLOW_CALL fn, read
     mrs r3, apsr
     push {r0-r3, r12, lr}
+#ifdef GWENESIS_MCD
+    /* the handlers read m68k.pc (poll detection, the VDP status open bus) */
+    ldr r0, [r4, #OFF_PCBIAS]
+    sub r0, r5, r0
+    str r0, [r4, #OFF_PC]
+#endif
     ldr r0, [r4, #OFF_CYCLE_END]
     sub r0, r0, r6
     sub r0, r0, #1
@@ -1489,6 +1528,21 @@ def emit(g, outdir):
               '    .global cpu68k_handlers', 'cpu68k_handlers:',
               '    .word h_fallback', '    .word h_zero']
     lines += ['    .word %s' % h.name for h in g.handlers]
+    # The whole jump table, read-only (-DCPU68K_CONST_JT: cpu68k.c uses it instead
+    # of building 256 KB of RAM from the run-length table): for a core whose
+    # read-only data lives in external flash. Entry 0 is h_zero, like s_jt.
+    names = ['h_fallback', 'h_zero'] + [h.name for h in g.handlers]
+    lines += ['', '#ifdef CPU68K_CONST_JT', '    .section .rodata.cpu68k_jt,"a",%progbits', '    .align 2',
+              '    .global cpu68k_jt_const', 'cpu68k_jt_const:', '    .word h_zero']
+    cur, n = g.table[1], 0
+    for op in range(1, 65537):
+        t = g.table[op] if op < 65536 else None
+        if t == cur:
+            n += 1
+            continue
+        lines.append('    .rept %d\n    .word %s\n    .endr' % (n, names[cur]) if n > 1 else '    .word %s' % names[cur])
+        cur, n = t, 1
+    lines += ['    .global cpu68k_op0_const', '    .set cpu68k_op0_const, %s' % names[g.table[0]], '#endif']
     with open(os.path.join(outdir, 'cpu68k_gen.S'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
 
