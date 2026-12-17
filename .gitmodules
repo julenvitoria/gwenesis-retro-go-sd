@@ -1,4 +1,4 @@
 [submodule "src/gwenesis"]
 	path = src/gwenesis
 	url = https://github.com/julenvitoria/gwenesis
-	branch = cpu68k
+	branch = cpu68k-sound
